@@ -1,0 +1,45 @@
+AI Voice Detector Optimization Plan (Small Dataset: 2000 Samples)
+This document outlines the recommended changes to optimize the CNN model for a small dataset (1000 Real + 1000 AI). These changes aim to reduce overfitting, improve generalization, and handle long audio files correctly.
+
+1. Data Preprocessing (Sliding Window)
+Current Issue: The model only listens to the first ~4 seconds of audio and discards the rest. Change: Implement a Sliding Window strategy.
+
+Action: Truncate audio into overlapping 4-second chunks (e.g., 0-4s, 2-6s, 4-8s).
+Process: Run the model on each chunk independently.
+Result: Average the probabilities of all chunks to get the final "Score".
+Benefit: Captures AI artifacts that might appear later in the audio file.
+2. Model Architecture
+Current Issue: The model is too complex (~4.2 million parameters) for the small dataset size, leading to severe overfitting (memorization).
+
+A. Kernel Factorization (New!)
+Change: Replace standard 3x3 kernels with rectangular kernels to capture time/frequency features separately.
+
+New Layer 1: 11x1 Conv2D (Frequency focus). Captures spectral structure.
+New Layer 2: 1x11 Conv2D (Time focus). Captures temporal artifacts/glitches.
+New Layer 3: 3x3 Conv2D (Standard). Combines features.
+Benefit: Reduces parameters by ~3.5x while improving feature extraction for audio.
+B. Global Average Pooling
+Change: Replace Flatten() with GlobalAveragePooling2D().
+
+Effect: Reduces the output of the convolutional layers from ~32,768 features to just 128 features.
+Benefit: Drastically reduces model size (from 4M params to ~8k params), preventing overfitting.
+C. Input Size
+Change: Reduce input spectrogram size from 128x128 to 64x64.
+
+Benefit: Reduces input complexity by 4x, making it easier for the model to learn robust patterns from limited data.
+D. Classification Layer
+Change: Reduce Dense layer size from 128 to 32 or 64. Change: Increase Dropout from 0.4 to 0.5.
+
+Benefit: Simpler decision-making layer fits the binary classification task better.
+3. Training Hyperparameters
+Current Issue: Batch size of 32 provides too few updates per epoch for such a small dataset.
+
+A. Batch Size
+Change: Decrease from 32 to 8 or 16.
+
+Benefit: More updates per epoch (e.g., 175 updates vs 43), better generalization due to gradient noise.
+B. Epochs & Early Stopping
+Change: Increase max epochs to 100, but rely on Early Stopping. Change: Increase Early Stopping patience from 3 to 8.
+
+Benefit: Allows the model to train longer and recover from noise without stopping prematurely.
+Technical Summary of New Model

@@ -1,0 +1,589 @@
+# UNIFIED MODEL BACKEND SPECIFICATION (COMPACT)
+# Backend Architecture & Settings for AI Voice Detection API
+# Single unified model (all languages merged)
+
+================================================================================
+PROJECT OVERVIEW
+================================================================================
+
+Name: AI Voice Detection API (Unified Model)
+Type: REST API with FastAPI + TensorFlow
+Models: 1 unified model (vs 5 separate language models)
+Input: Base64-encoded MP3 audio
+Output: Classification (AI_GENERATED/HUMAN) + confidence + explanation
+
+Technology Stack:
+- FastAPI 0.104.1 + Uvicorn 0.24.0
+- TensorFlow 2.15.0 + librosa 0.10.1 + scipy 1.11.4
+- Python 3.9+
+
+================================================================================
+KEY ARCHITECTURE DECISIONS
+================================================================================
+
+1. ASYNC + THREAD POOL
+   - FastAPI async endpoints
+   - CPU work runs in thread pools (asyncio.to_thread)
+   - Result: 2-4x throughput improvement
+
+2. SINGLE MODEL (vs 5 models)
+   - Memory: 60 MB (vs 300 MB for 5 models)
+   - No language parameter needed in API
+   - Simpler code, faster loading
+
+3. MAX AGGREGATION
+   - Use max(chunk_scores) not average
+   - 85% threshold triggers AI_GENERATED
+   - More sensitive to AI artifacts
+
+4. EXPLAINABILITY
+   - Extract layer activations (layers 2, 7, 12)
+   - Generate technical explanations
+   - Map activations to human-readable text
+
+5. PERFORMANCE OPTIMIZATIONS
+   - GZip compression (70% reduction)
+   - SHA256-based request caching (1000 entries, 1hr TTL)
+   - Parallel processing (asyncio.to_thread)
+   - Connection limit: 100 concurrent
+   - Latency monitoring (X-Process-Time header)
+
+================================================================================
+FILE STRUCTURE
+================================================================================
+
+unified_api/
+├── main.py                    # FastAPI app (async endpoints)
+├── config.py                  # Constants & settings
+├── auth.py                    # API key verification
+├── model_loader.py            # Single model loading & prediction
+├── audio_utils.py             # LFCC extraction & preprocessing
+├── requirements.txt           # Dependencies
+├── .env                       # Environment variables
+├── server_production.py       # Production uvicorn config
+└── saved_model/
+    └── voice_ai_detector.h5   # Single model file (~2.2 MB)
+
+================================================================================
+CONFIGURATION PARAMETERS
+================================================================================
+
+API SETTINGS (config.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+API_HOST: 0.0.0.0
+API_PORT: 8000
+API_KEY: sk_test_123456789 (change for production!)
+
+PERFORMANCE SETTINGS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MAX_WORKERS: 1
+REQUEST_TIMEOUT: 30 seconds
+KEEP_ALIVE_TIMEOUT: 75 seconds
+
+CACHE SETTINGS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ENABLE_CACHE: true
+CACHE_SIZE: 1000 entries
+CACHE_TTL: 3600 seconds (1 hour)
+
+AUDIO PROCESSING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SAMPLE_RATE: 16000 Hz
+N_LFCC: 64 coefficients
+WINDOW_DURATION: 4.0 seconds
+HOP_DURATION: 2.0 seconds (50% overlap)
+MAX_AUDIO_DURATION: 10.0 seconds (truncate longer audio)
+
+MODEL SETTINGS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+MODEL_PATH: saved_model/voice_ai_detector.h5
+INPUT_SHAPE: (64, 64, 1)
+PARAMETERS: ~97,729
+MODEL_SIZE: ~2.2 MB
+
+PREDICTION THRESHOLDS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+HIGH_CONFIDENCE: 0.85 (85%)
+STANDARD: 0.50 (50%)
+
+ENVIRONMENT VARIABLES (.env)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+API_KEY=sk_prod_your_key
+PORT=8000
+HOST=0.0.0.0
+ENABLE_CACHE=true
+CACHE_SIZE=1000
+CACHE_TTL=3600
+TF_CPP_MIN_LOG_LEVEL=2
+OMP_NUM_THREADS=4
+TF_NUM_INTEROP_THREADS=2
+TF_NUM_INTRAOP_THREADS=2
+
+================================================================================
+API ENDPOINTS
+================================================================================
+
+BASE URL: http://your-server:8000
+AUTHENTICATION: Header "x-api-key: YOUR_API_KEY"
+
+1. VOICE DETECTION (Primary)
+   POST /api/voice-detection
+   
+   Request:
+   {
+     "audioFormat": "mp3",
+     "audioBase64": "BASE64_STRING"
+   }
+   
+   Response:
+   {
+     "status": "success",
+     "classification": "AI_GENERATED" | "HUMAN",
+     "confidenceScore": 0.95,
+     "explanation": "Technical explanation..."
+   }
+
+2. HEALTH CHECK
+   GET /health
+   Returns: model_loaded status
+
+3. METRICS
+   GET /metrics
+   Returns: requests, cache stats, latency
+
+4. CLEAR CACHE (Admin)
+   POST /clear-cache
+   Requires: x-api-key header
+
+5. ROOT
+   GET /
+   Returns: API info
+
+================================================================================
+DEPENDENCIES (requirements.txt)
+================================================================================
+
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+pydantic==2.5.0
+python-multipart==0.0.6
+tensorflow==2.15.0
+librosa==0.10.1
+scipy==1.11.4
+numpy==1.24.3
+python-dotenv==1.0.0
+aiohttp==3.9.1
+
+================================================================================
+AUDIO PROCESSING PIPELINE
+================================================================================
+
+STEPS:
+1. Base64 decode → audio bytes
+2. librosa.load() → 16kHz mono audio
+3. Truncate to 10 seconds (if longer)
+4. Sliding window extraction:
+   - Window: 4s (64,000 samples)
+   - Hop: 2s (32,000 samples, 50% overlap)
+5. For each window:
+   - STFT (n_fft=512, hop_length=256)
+   - Power spectrogram
+   - Linear filterbank (64 filters)
+   - Log compression
+   - DCT → first 64 coefficients
+   - Pad/truncate to 64 time frames
+   - Shape: (64, 64, 1)
+6. Return list of feature chunks
+
+EXAMPLE: 10-second audio → 4 windows (0-4s, 2-6s, 4-8s, 6-10s)
+
+================================================================================
+PREDICTION LOGIC
+================================================================================
+
+AGGREGATION METHOD: MAX (not average)
+
+STEPS:
+1. Run model.predict() on each chunk → get scores
+2. Extract layer activations (layers 2, 7, 12) for explainability
+3. Find max_score = max(all_chunk_scores)
+4. Classification logic:
+   - IF any chunk > 0.85 → AI_GENERATED
+   - ELSE IF max_score ≥ 0.5 → AI_GENERATED
+   - ELSE → HUMAN
+5. Use chunk with max score for explanation
+6. Generate technical explanation based on layer activations
+
+EXPLAINABILITY LAYERS:
+- Layer 2: Spectral path (frequency artifacts)
+- Layer 7: Temporal path (timing patterns)
+- Layer 12: Combined features (overall AI signatures)
+
+Threshold for activation interpretation: 0.5
+- High spectral (>0.5): Unnatural frequency patterns
+- High temporal (>0.5): Robotic speech patterns
+
+================================================================================
+PERFORMANCE SPECIFICATIONS
+================================================================================
+
+EXPECTED LATENCY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Mean: 400-600ms
+P50: 450ms
+P95: 900ms
+P99: 1300ms
+
+THROUGHPUT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Sequential: 2-3 req/s
+Parallel: 8-12 req/s
+With cache (30% hit): 12-18 req/s
+
+CONCURRENCY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+10 concurrent: >99% success
+25 concurrent: >97% success
+50 concurrent: >95% success
+100 concurrent: >85% success
+
+MEMORY USAGE (Hostinger KVM 8)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Base: 1.5 GB
+With model: 2.0 GB
+Under load: 2.5-3.0 GB
+Peak: 3.5 GB
+
+CPU USAGE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Idle: 5%
+Moderate: 40-60%
+Heavy: 80-90%
+
+OPTIMIZATIONS ACTIVE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+- GZip compression: ~70% payload reduction
+- Request caching: 90%+ speedup for duplicates
+- Parallel processing: 2-4x throughput
+- Connection limit: 100 max
+- Worker restart: Every 10,000 requests
+
+================================================================================
+SERVER CONFIGURATION
+================================================================================
+
+PRODUCTION SERVER (server_production.py)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+workers: 1 (model in memory)
+limit_concurrency: 100
+limit_max_requests: 10000
+timeout_keep_alive: 75
+timeout_graceful_shutdown: 10
+log_level: info
+access_log: true
+
+SYSTEMD SERVICE (/etc/systemd/system/voice-detection.service)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+[Unit]
+Description=Unified AI Voice Detection API
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/unified_api
+Environment="PATH=/root/unified_api/venv/bin"
+ExecStart=/root/unified_api/venv/bin/python server_production.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+
+COMMANDS:
+systemctl daemon-reload
+systemctl enable voice-detection
+systemctl start voice-detection
+systemctl status voice-detection
+journalctl -u voice-detection -f
+
+================================================================================
+DEPLOYMENT CHECKLIST (Hostinger KVM 8)
+================================================================================
+
+PRE-DEPLOYMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Server specs: 8GB RAM, 4 CPU cores, 200GB SSD, Ubuntu 22.04
+☐ Python 3.9+ installed
+☐ Git installed (for cloning/pulling)
+☐ Firewall configured (allow port 8000)
+
+FILE SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Upload all files to /root/unified_api/
+☐ Ensure saved_model/voice_ai_detector.h5 exists
+☐ Create .env file with production API_KEY
+☐ Set correct permissions (chmod +x scripts)
+
+PYTHON ENVIRONMENT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Create venv: python3.9 -m venv venv
+☐ Activate: source venv/bin/activate
+☐ Install deps: pip install -r requirements.txt
+☐ Test model load: python -c "from model_loader import get_model_loader; get_model_loader()"
+
+SYSTEM CONFIGURATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Add swap file (2GB): sudo fallocate -l 2G /swapfile
+☐ Setup systemd service: sudo cp voice-detection.service /etc/systemd/system/
+☐ Reload daemon: sudo systemctl daemon-reload
+☐ Enable service: sudo systemctl enable voice-detection
+☐ Start service: sudo systemctl start voice-detection
+
+VERIFICATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Check status: systemctl status voice-detection
+☐ Test health: curl http://localhost:8000/health
+☐ Test API: curl -X POST with sample audio
+☐ Check logs: journalctl -u voice-detection -f
+☐ Monitor resources: htop, free -h
+
+FIREWALL
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Allow port 8000: sudo ufw allow 8000
+☐ Or use Nginx reverse proxy with SSL (port 80/443)
+
+MONITORING SETUP
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+☐ Setup health check monitoring (Uptime Robot, etc.)
+☐ Configure log rotation (logrotate)
+☐ Consider Sentry for error tracking
+☐ Monitor disk space (logs can grow)
+
+================================================================================
+CRITICAL IMPLEMENTATION NOTES
+================================================================================
+
+1. NO LANGUAGE PARAMETER
+   ✗ Request should NOT have "language" field
+   ✓ Only audioFormat + audioBase64
+
+2. SINGLE MODEL PATH
+   ✗ config.py should NOT have MODEL_PATHS dictionary
+   ✓ Use MODEL_PATH (single string path)
+
+3. MODEL LOADER
+   ✗ Don't load multiple models in dictionary
+   ✓ Load single model: self.model
+
+4. PREDICTION METHOD
+   ✗ No language parameter in predict()
+   ✓ Direct model.predict() call
+
+5. CACHE KEY
+   ✗ Don't hash language + audio
+   ✓ Hash only audio: hashlib.sha256(audio[:500].encode())
+
+6. RESPONSES
+   ✗ Don't include "language" field
+   ✓ Return: status, classification, confidenceScore, explanation
+
+7. HEALTH CHECK
+   ✓ Return: "Unified model for all languages"
+   ✗ Don't list individual languages
+
+8. ASYNC EXECUTION
+   ✓ Use asyncio.to_thread() for CPU-bound work:
+     - process_base64_audio()
+     - model_loader.predict()
+   ✗ Don't block event loop with sync calls
+
+================================================================================
+COMPARISON: 5 MODELS vs 1 UNIFIED
+================================================================================
+
+MEMORY:
+- 5 models: 300 MB
+- 1 unified: 60 MB
+- Savings: 80%
+
+COMPLEXITY:
+- 5 models: Language selection logic + model dictionary
+- 1 unified: Direct loading + single predict
+- Benefit: Simpler code, fewer bugs
+
+API:
+- 5 models: Requires language parameter
+- 1 unified: No language parameter
+- Benefit: Simpler API, better UX
+
+ACCURACY:
+- 5 models: Specialized per language (may be 1-2% higher)
+- 1 unified: Generalized across languages
+- Trade-off: Slight accuracy loss, better robustness
+
+LOADING TIME:
+- 5 models: ~10 seconds
+- 1 unified: ~2 seconds
+- Benefit: 5x faster startup
+
+================================================================================
+TESTING
+================================================================================
+
+TEST SCRIPTS PROVIDED:
+1. test_parallel.py - Test concurrent request handling
+2. benchmark_latency.py - Measure P95/P99 latency
+3. stress_test.py - Load testing (10→300 requests)
+
+EXPECTED RESULTS:
+- Mean latency: 400-600ms
+- Success rate: >95% at 50 concurrent
+- Throughput: 8-12 req/s with parallelism
+
+================================================================================
+SECURITY
+================================================================================
+
+CHECKLIST:
+☐ Change API_KEY from default before production
+☐ Use strong random key (32+ characters)
+☐ Never commit .env to version control
+☐ Setup HTTPS with Nginx reverse proxy + Let's Encrypt
+☐ Restrict CORS origins (currently allows *)
+☐ Consider rate limiting per IP/key
+☐ Setup firewall (UFW): only expose necessary ports
+☐ Regular security updates: apt update && apt upgrade
+☐ Monitor logs for suspicious activity
+
+================================================================================
+TROUBLESHOOTING
+================================================================================
+
+HIGH LATENCY (>2s):
+- Check: htop (CPU usage)
+- Check: free -h (memory usage)
+- Check: /metrics (cache hit rate)
+- Fix: Clear cache, add swap, upgrade server
+
+OUT OF MEMORY:
+- Reduce: CACHE_SIZE in .env
+- Add: Swap file (2GB)
+- Restart: systemctl restart voice-detection
+- Upgrade: To KVM 12 (12GB RAM)
+
+SERVICE WON'T START:
+- Check: journalctl -u voice-detection -n 50
+- Verify: Model file exists
+- Check: File permissions
+- Verify: pip packages installed
+
+401 UNAUTHORIZED:
+- Verify: x-api-key header present
+- Check: API_KEY in .env matches
+- Restart: Service after .env changes
+
+AUDIO PROCESSING ERROR:
+- Verify: Valid MP3 format
+- Check: Base64 encoding correct
+- Ensure: Audio >2 seconds
+- Test: Decode manually with librosa
+
+================================================================================
+MAINTENANCE
+================================================================================
+
+DAILY:
+- Monitor logs: journalctl -u voice-detection -f
+- Check /metrics for anomalies
+- Verify /health returns 200
+
+WEEKLY:
+- Review error logs
+- Check disk space: df -h
+- Monitor cache hit rate
+- Restart if memory climbing
+
+MONTHLY:
+- Clear old logs
+- Review performance trends
+- Update dependencies (test first!)
+- Backup model file + config
+
+================================================================================
+BACKUP & DISASTER RECOVERY
+================================================================================
+
+BACKUP ITEMS:
+- Code files: main.py, config.py, etc.
+- Configuration: .env file
+- Model: saved_model/voice_ai_detector.h5
+- Service file: /etc/systemd/system/voice-detection.service
+
+BACKUP COMMAND:
+tar -czf backup_$(date +%Y%m%d).tar.gz \
+  --exclude=venv --exclude=__pycache__ --exclude=*.log \
+  /root/unified_api/
+
+RESTORE STEPS:
+1. Extract: tar -xzf backup.tar.gz
+2. Recreate venv: python3.9 -m venv venv
+3. Install deps: pip install -r requirements.txt
+4. Copy service file to /etc/systemd/system/
+5. Restart: systemctl daemon-reload && systemctl restart voice-detection
+
+================================================================================
+KEY NUMBERS SUMMARY
+================================================================================
+
+API Configuration:
+- Port: 8000
+- Workers: 1
+- Max concurrent: 100
+- Request timeout: 30s
+- Keep-alive: 75s
+
+Cache:
+- Size: 1000 entries
+- TTL: 3600s (1 hour)
+- Cleanup: Remove oldest 20% when full
+
+Audio Processing:
+- Sample rate: 16kHz
+- Window: 4s (64,000 samples)
+- Hop: 2s (32,000 samples)
+- Max duration: 10s
+- LFCC: 64 coefficients
+- Input shape: 64×64×1
+
+Model:
+- Parameters: 97,729
+- Size: 2.2 MB
+- Layers analyzed: 2, 7, 12
+- Thresholds: 0.85 (high), 0.50 (standard)
+
+Performance:
+- Latency: 400-600ms mean
+- Throughput: 8-12 req/s
+- Memory: 2-3 GB
+- CPU: 4 cores
+
+Server:
+- RAM: 8 GB (KVM 8)
+- CPU: 4 cores
+- Disk: 200 GB SSD
+- OS: Ubuntu 22.04
+
+================================================================================
+END OF SPECIFICATION
+================================================================================
+
+Version: 2.0 (Compact)
+Date: February 2026
+Purpose: Unified model backend setup guide
+
+Deployment time: 30-45 minutes
+Expected performance: 8-12 req/s, 400-600ms latency
+Resource usage: 2-3 GB RAM, 4 CPU cores
+
+Ready for production deployment! 🚀

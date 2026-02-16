@@ -1,0 +1,15 @@
+[Unit]
+Description=Unified AI Voice Detection API
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/root/unified_api
+Environment="PATH=/root/unified_api/venv/bin"
+ExecStart=/root/unified_api/venv/bin/python server_production.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
